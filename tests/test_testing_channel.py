@@ -127,6 +127,32 @@ def test_a_rule_to_another_repository_is_refused() -> None:
         redirects.parse_rules(text, 'redirect.htaccess')
 
 
+def test_host_readback_requires_the_new_testing_site(site: Path, monkeypatch) -> None:
+    host = 'https://downloads.example/'
+    links = redirects.archive_redirects(site)
+    feed = site / 'releases/testing-v2.json'
+    feed.parent.mkdir()
+    feed.write_text('staged feed')
+    unavailable = 'repository/testing/macos-arm64/'
+
+    def host_answer(url: str, _method: str):
+        path = url.removeprefix(host)
+        if path.startswith(unavailable):
+            return 404, '', b''
+        if path in links:
+            return 302, links[path], b''
+        return 200, '', (site / path).read_bytes()
+
+    monkeypatch.setattr(redirects, 'answer', host_answer)
+    with pytest.raises(SystemExit, match=unavailable):
+        redirects.readback(site, host, wait=-1)
+    unavailable = 'releases/testing-v2.json'
+    with pytest.raises(SystemExit, match=unavailable):
+        redirects.readback(site, host, wait=-1)
+    unavailable = 'unused'
+    redirects.readback(site, host, wait=-1)
+
+
 def test_a_testing_index_holds_only_its_own_repository(tmp_path: Path) -> None:
     where = 'repository/testing/linux-x86_64'
     good = index(
