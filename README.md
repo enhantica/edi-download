@@ -18,6 +18,12 @@ archives. The workflow checks every redirect before the push and reads the host 
 serve the new site, it puts the previous one back. GitHub Pages cannot redirect, so it then carries no component
 repositories.
 
+Test builds, pre-releases of [enhantica/edi-test-builds](https://github.com/enhantica/edi-test-builds) made from edi's
+`dev` branch, are served the same way beside the release: the latest one's `repoindex-testing-<platform>.tar.gz` at
+`repository/testing/<platform>/`, its rules sending each archive to the test build or the edi release holding it, and
+its history as `releases/testing-v2.json`, or the release's history once the release is newer (edi ADR-0071). Apps and
+Maintenance Tools read them only when the user ticks "Include test builds". Tests: `python -m pytest tests`.
+
 To roll back to full repositories, run the workflow with `-f format=full`. GitHub refuses a file over 100 MiB pushed to
 edi-sites, so that works only for a release whose archives are all smaller.
 

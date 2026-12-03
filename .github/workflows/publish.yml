@@ -83,6 +83,18 @@ jobs:
             --pattern 'SHA256SUMS'
           # The archives must be the bytes the release recorded.
           (cd assets && grep -E " ($REPOSITORIES-.*\.tar\.gz|release\.json|release-history\.json)$" SHA256SUMS | sha256sum --check)
+      # The latest test build, a pre-release of enhantica/edi-test-builds: its testing repository indexes and its
+      # history, which build_site.py serves beside the release (edi ADR-0071). None yet is no error.
+      - name: Download the latest test build's indexes and history
+        id: testing
+        run: |
+          tag=$(gh api repos/enhantica/edi-test-builds/releases --jq '[.[] | select(.draft | not)][0].tag_name // empty')
+          if [ -z "$tag" ]; then echo "No test build is published"; exit 0; fi
+          gh release download "$tag" --repo enhantica/edi-test-builds --dir testing \
+            --pattern 'repoindex-testing-*.tar.gz' --pattern 'release-history.json' --pattern 'SHA256SUMS'
+          (cd testing && grep -E ' (repoindex-testing-.*\.tar\.gz|release-history\.json)$' SHA256SUMS | sha256sum --check)
+          echo "args=--testing testing" >> "$GITHUB_OUTPUT"
+          echo "Test build $tag"
       - name: Mint a token for edi-sites
         id: sites-token
         uses: actions/create-github-app-token@v2
@@ -108,11 +120,11 @@ jobs:
       - name: Build the site
         run: >-
           python build_site.py --edi edi --assets assets --output site --pages pages
-          --previous "$RUNNER_TEMP/deploy-download"
+          --previous "$RUNNER_TEMP/deploy-download" ${{ steps.testing.outputs.args }}
       # Every archive the host will redirect must already be on its release, as an anonymous
       # installer asks for it.
       - name: Check the archive redirects
-        if: steps.tag.outputs.format == 'index'
+        if: steps.tag.outputs.format == 'index' || steps.testing.outputs.args != ''
         run: python redirects.py check site
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -137,7 +149,7 @@ jobs:
       # The host pulls on a webhook, so give it a few minutes, then expect one archive's redirect
       # and the new .sha1 beside it.
       - name: Read the download host back
-        if: steps.tag.outputs.format == 'index'
+        if: steps.tag.outputs.format == 'index' || steps.testing.outputs.args != ''
         run: python redirects.py readback site --host https://download.easydiffraction.org/
       # A host that does not serve what was pushed sends every update to a missing archive, so put
       # the previous tree back. Its archives are already in edi-sites, so nothing large is pushed.

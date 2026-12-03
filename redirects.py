@@ -3,7 +3,10 @@
 
 An index release attaches ``repoindex-stable-<platform>.tar.gz`` instead of the full repositories:
 each platform's Updates.xml, meta.7z and .sha1 files, and in ``repository/<platform>/`` a
-``redirect.htaccess`` that sends its archives to the release holding them. build_site.py joins
+``redirect.htaccess`` that sends its archives to the release holding them. A test build, a
+pre-release of enhantica/edi-test-builds, attaches ``repoindex-testing-<platform>.tar.gz`` the
+same way for ``repository/testing/<platform>/``, its rules sending each archive to the test build
+or the edi release that holds it. build_site.py joins
 those rules into the site's .htaccess. This checks what they do, before and after the push:
 
     python redirects.py check site       # every archive reaches a release asset
@@ -20,11 +23,16 @@ from pathlib import Path
 from typing import override
 
 RULE_FILE = 'redirect.htaccess'
-RELEASES = 'https://github.com/enhantica/edi/releases/download/'
-# A release asset's URL: its tag, then its name, neither of them . or .. that could leave edi.
-ASSET = re.compile(re.escape(RELEASES) + r'v[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+')
+# edi's releases, and the test builds' pre-releases the testing repositories redirect to.
+RELEASES = (
+    'https://github.com/enhantica/edi/releases/download/',
+    'https://github.com/enhantica/edi-test-builds/releases/download/',
+)
+_BASES = '(?:' + '|'.join(re.escape(base) for base in RELEASES) + ')'
+# A release asset's URL: its tag, then its name, neither . or .. that could leave the repository.
+ASSET = re.compile(_BASES + r'v[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+')
 # A rule's target, the same with the $N of its matches in place.
-TARGET = re.compile(re.escape(RELEASES) + r'v[A-Za-z0-9._$-]+/(?!\.\.?$)[A-Za-z0-9._$-]+')
+TARGET = re.compile(_BASES + r'v[A-Za-z0-9._$-]+/(?!\.\.?$)[A-Za-z0-9._$-]+')
 NOT_A_FILE = ['RewriteCond', '%{REQUEST_FILENAME}', '!-f']
 FLAGS = ('[R=302,L]', '[L,R=302]')
 HEADERS = {'User-Agent': 'edi-download'}
@@ -61,7 +69,7 @@ def parse_rules(text: str, where: str) -> Rules:
 
 
 def _rule(pattern: str, url: str, flags: str) -> tuple[re.Pattern, str] | None:
-    """A redirect of paths under repository/ to an asset of edi's releases, or None."""
+    """A redirect under repository/ to an asset of an edi release or test build, or None."""
     if not pattern.startswith('^repository/') or not TARGET.fullmatch(url) or flags not in FLAGS:
         return None
     try:
@@ -103,6 +111,8 @@ def archive_redirects(site: Path) -> dict[str, str]:
     rules = parse_rules((site / '.htaccess').read_text(encoding='utf-8'), '.htaccess')
     redirects, problems = {}, []
     for path in listed_archives(site):
+        if (site / path).is_file():
+            continue  # a full repository the host serves itself (an index never holds an archive)
         url = target(rules, site, path)
         if not (site / f'{path}.sha1').is_file():
             problems.append(f'{path}: no .sha1 on the host')
@@ -169,25 +179,40 @@ def answer(url: str, method: str) -> tuple[int | str, str, bytes]:
 
 
 def readback(site: Path, host: str, wait: float = 600, every: float = 15) -> None:
-    """Wait for `host` to serve the pushed site: one archive's 302 and its .sha1.
+    """Wait for `host` to serve each repository and the testing feed.
 
     The host pulls the branch through a webhook, so it gets `wait` seconds. The .sha1 shows the
     pull happened; the archive shows LiteSpeed applies the rules as the check above read them.
     """
-    path, url = min(archive_redirects(site).items())
-    expected = (site / f'{path}.sha1').read_bytes()
+    samples = {}
+    for path, url in sorted(archive_redirects(site).items()):
+        repository, _, _ = path.rsplit('/', 2)
+        samples.setdefault(repository, (path, url))
+    expected = [
+        (path, url, (site / f'{path}.sha1').read_bytes()) for path, url in samples.values()
+    ]
+    feed_path = 'releases/testing-v2.json'
+    testing = any(name.startswith('repository/testing/') for name in samples)
+    feed = (site / feed_path).read_bytes() if testing else None
     host = host.rstrip('/') + '/'
     deadline = time.monotonic() + wait
     while True:
-        status, location, _ = answer(host + path, 'HEAD')
-        sha1_status, _, sha1 = answer(f'{host}{path}.sha1', 'GET')
         problems = []
-        if (status, location) != (302, url):
-            problems.append(f'{path} gave {status} {location}, not a 302 to {url}')
-        if (sha1_status, sha1) != (200, expected):
-            problems.append(f'its .sha1 gave {sha1_status}, not 200 with the release hash')
+        for path, url, checksum in expected:
+            status, location, _ = answer(host + path, 'HEAD')
+            sha1_status, _, sha1 = answer(f'{host}{path}.sha1', 'GET')
+            if (status, location) != (302, url):
+                problems.append(f'{path} gave {status} {location}, expected a 302 to {url}')
+            if (sha1_status, sha1) != (200, checksum):
+                problems.append(
+                    f'{path}.sha1 gave {sha1_status}, expected 200 with the release hash'
+                )
+        if feed is not None:
+            status, _, content = answer(host + feed_path, 'GET')
+            if (status, content) != (200, feed):
+                problems.append(f'{feed_path} gave {status}, expected 200 with the staged feed')
         if not problems:
-            print(f'{host} sends {path} to {url} and serves its .sha1')
+            print(f'{host} serves the checked repositories and their redirects')
             return
         if time.monotonic() > deadline:
             raise SystemExit(
