@@ -32,6 +32,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      deploy-sha: ${{ steps.push.outputs.sha }}
+      testing-tag: ${{ steps.testing.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
       - name: Choose the release
@@ -88,12 +90,13 @@ jobs:
       - name: Download the latest test build's indexes and history
         id: testing
         run: |
-          tag=$(gh api repos/enhantica/edi-test-builds/releases --jq '[.[] | select(.draft | not)][0].tag_name // empty')
+          tag=$(python prune_test_builds.py --latest)
           if [ -z "$tag" ]; then echo "No test build is published"; exit 0; fi
           gh release download "$tag" --repo enhantica/edi-test-builds --dir testing \
             --pattern 'repoindex-testing-*.tar.gz' --pattern 'release-history.json' --pattern 'SHA256SUMS'
           (cd testing && grep -E ' (repoindex-testing-.*\.tar\.gz|release-history\.json)$' SHA256SUMS | sha256sum --check)
           echo "args=--testing testing" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Test build $tag"
       - name: Mint a token for edi-sites
         id: sites-token
@@ -141,11 +144,16 @@ jobs:
           rsync -a --delete --exclude .git site/ "$work"/
           cd "$work"
           git add -A
-          if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then echo "up to date"; exit 0; fi
+          if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "up to date"
+            exit 0
+          fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -q -m "Update the downloads"
           git push -q "$remote" HEAD:refs/heads/deploy-download
           echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       # The host pulls on a webhook, so give it a few minutes, then expect one archive's redirect
       # and the new .sha1 beside it.
       - name: Read the download host back
@@ -180,3 +188,33 @@ jobs:
         # The site is several hundred MB, and syncing it takes longer than the default ten minutes.
         with:
           timeout: 3600000
+
+  prune-test-builds:
+    needs: [build, deploy]
+    if: needs.build.outputs.testing-tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Mint a release token scoped to the test-build repository
+        id: releases-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.ENHANTICA_APP_ID }}
+          private-key: ${{ secrets.ENHANTICA_APP_KEY }}
+          owner: enhantica
+          repositories: edi-test-builds
+          permission-contents: write
+      - name: Prune test builds outside the live and rollback indexes
+        env:
+          GH_TOKEN: ${{ steps.releases-token.outputs.token }}
+          DEPLOY_SHA: ${{ needs.build.outputs.deploy-sha }}
+          TESTING_TAG: ${{ needs.build.outputs.testing-tag }}
+        run: python prune_test_builds.py --deployment "$DEPLOY_SHA" --selected "$TESTING_TAG" --apply
