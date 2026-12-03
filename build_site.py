@@ -151,9 +151,16 @@ def write_testing_feed(assets: Path, testing: Path | None, releases: Path, versi
     except ImportError:
         testing = None  # a tag from before test builds: the release history alone
     if testing:
+
+        def testing_key(value: str) -> tuple[tuple[int, ...], int]:
+            # The pinned stable tag may predate the separate test-build counter (edi ADR-0072).
+            if preview := re.fullmatch(r'([1-9][0-9]\.[1-9][0-9]*)\.([1-9][0-9]*)', value):
+                return version_key(preview[1]), int(preview[2])
+            return version_key(value), 0
+
         build = json.loads((testing / 'release-history.json').read_text(encoding='utf-8'))
-        newest = max(build['releases'], key=lambda item: version_key(item['version']))
-        if version_key(newest['version']) > version_key(version):
+        newest = max(testing_key(item['version']) for item in build['releases'])
+        if newest > testing_key(version):
             history = testing / 'release-history.json'
     shutil.copy2(history, releases / 'testing-v2.json')
 

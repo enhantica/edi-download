@@ -69,7 +69,7 @@ def index(folder: Path, name: str, where: str, packages: dict[str, str], rule_te
 
 @pytest.fixture
 def site(tmp_path: Path) -> Path:
-    """A site from release 26.20's indexes and test build 26.21's, which reuses 26.20's app."""
+    """A site from release 26.20's indexes and test build 26.20.1's, which reuses 26.20's app."""
     assets, testing, site = tmp_path / 'assets', tmp_path / 'testing', tmp_path / 'site'
     for folder in (assets, testing, site):
         folder.mkdir()
@@ -88,8 +88,8 @@ def site(tmp_path: Path) -> Path:
             testing,
             f'repoindex-testing-{platform}.tar.gz',
             where,
-            {app: '26.20', voice: '26.21'},
-            rules(where, platform, ('26.19', '26.21')),
+            {app: '26.20', voice: '26.20.1'},
+            rules(where, platform, ('26.19', '26.20.1')),
         )
     build_site.write_repositories(assets, site, None, '26.20', testing)
     return site
@@ -98,10 +98,10 @@ def site(tmp_path: Path) -> Path:
 def test_test_build_archives_redirect_to_their_pre_release(site: Path) -> None:
     found = redirects.archive_redirects(site)
     platform = 'linux-x86_64'
-    voice = f'repository/testing/{platform}/org.easydiffraction.app.voice/26.21content.7z'
+    voice = f'repository/testing/{platform}/org.easydiffraction.app.voice/26.20.1content.7z'
     assert (
         found[voice]
-        == f'{TESTS}/v26.21/component-{platform}-org.easydiffraction.app.voice-26.21content.7z'
+        == f'{TESTS}/v26.20.1/component-{platform}-org.easydiffraction.app.voice-26.20.1content.7z'
     )
     # An unchanged component of the test build keeps the release's archive, on edi's release.
     reused = f'repository/testing/{platform}/org.easydiffraction.app/26.20content.7z'
@@ -200,7 +200,13 @@ def version_key(version: str) -> tuple[int, int]:
 
 @pytest.mark.parametrize(
     ('build', 'release', 'served'),
-    [('26.21', '26.20', 'testing'), ('26.21', '26.22', 'release'), (None, '26.20', 'release')],
+    [
+        ('26.21', '26.20', 'testing'),
+        ('26.21', '26.22', 'release'),
+        ('26.18.1', '26.18', 'testing'),
+        ('26.18.9', '26.19', 'release'),
+        (None, '26.20', 'release'),
+    ],
 )
 def test_testing_feed_is_the_newer_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str | None, release: str, served: str
