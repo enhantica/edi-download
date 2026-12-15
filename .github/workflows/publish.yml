@@ -141,7 +141,8 @@ jobs:
         run: |
           remote="https://x-access-token:${SITES_TOKEN}@github.com/enhantica/edi-sites.git"
           work="$RUNNER_TEMP/deploy-download"
-          rsync -a --delete --exclude .git site/ "$work"/
+          # Compare contents: a rewritten file of the same size and second is skipped otherwise.
+          rsync -a --checksum --delete --exclude .git site/ "$work"/
           cd "$work"
           git add -A
           if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then

@@ -153,6 +153,35 @@ def test_host_readback_requires_the_new_testing_site(site: Path, monkeypatch) ->
     redirects.readback(site, host, wait=-1)
 
 
+def test_host_readback_checks_each_release_in_a_repository(site: Path, monkeypatch) -> None:
+    host = 'https://downloads.example/'
+    links = redirects.archive_redirects(site)
+    feed = site / 'releases/testing-v2.json'
+    feed.parent.mkdir()
+    feed.write_text('staged feed')
+    where = 'repository/testing/linux-x86_64/'
+    releases = {
+        url.split('/releases/download/')[1].split('/')[0]
+        for path, url in links.items()
+        if path.startswith(where)
+    }
+    assert len(releases) == 2
+
+    for stale in sorted(releases):
+
+        def host_answer(url: str, _method: str, stale: str = stale):
+            path = url.removeprefix(host)
+            if path in links and path.startswith(where) and f'/{stale}/' in links[path]:
+                return 404, '', b''
+            if path in links:
+                return 302, links[path], b''
+            return 200, '', (site / path).read_bytes()
+
+        monkeypatch.setattr(redirects, 'answer', host_answer)
+        with pytest.raises(SystemExit, match=where):
+            redirects.readback(site, host, wait=-1)
+
+
 def test_a_testing_index_holds_only_its_own_repository(tmp_path: Path) -> None:
     where = 'repository/testing/linux-x86_64'
     good = index(
