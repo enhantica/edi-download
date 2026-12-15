@@ -184,15 +184,18 @@ def readback(site: Path, host: str, wait: float = 600, every: float = 15) -> Non
     The host pulls the branch through a webhook, so it gets `wait` seconds. The .sha1 shows the
     pull happened; the archive shows LiteSpeed applies the rules as the check above read them.
     """
+    # One archive per repository and release: the rules for a test build and for the release
+    # beside it are separate lines, and a host left with the old ones still serves the release.
     samples = {}
     for path, url in sorted(archive_redirects(site).items()):
         repository, _, _ = path.rsplit('/', 2)
-        samples.setdefault(repository, (path, url))
+        release = url.split('/releases/download/', 1)[1].split('/', 1)[0]
+        samples.setdefault((repository, release), (path, url))
     expected = [
         (path, url, (site / f'{path}.sha1').read_bytes()) for path, url in samples.values()
     ]
     feed_path = 'releases/testing-v2.json'
-    testing = any(name.startswith('repository/testing/') for name in samples)
+    testing = any(path.startswith('repository/testing/') for path, _ in samples.values())
     feed = (site / feed_path).read_bytes() if testing else None
     host = host.rstrip('/') + '/'
     deadline = time.monotonic() + wait
